@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": 1,
+      "scope": "weekday",
+      "target": "wednesday",
+      "title": "Follow up on outstanding invoices",
+      "description": "",
+      "status": "pending",
+      "created_at": "2026-11-22T19:50:15.606374",
+      "completed_at": null,
+      "completion_history": [],
+      "rescheduled_history": [],
+      "carried_over": false
+    },
+    {
+      "id": 2,
+      "scope": "date",
+      "target": "2026-11-22",
+      "title": "Prepare client pitch draft",
+      "description": "",
+      "status": "carried_over",
+      "created_at": "2026-11-22T19:50:15.647221",
+      "completed_at": null,
+      "completion_history": [],
+      "rescheduled_history": [],
+      "carried_over": true
+    },
+    {
+      "id": 3,
+      "scope": "date",
+      "target": "2026-11-20",
+      "title": "Submit quarterly budget proposal",
+      "description": "",
+      "status": "carried_over",
+      "created_at": "2026-11-22T19:50:15.680753",
+      "completed_at": null,
+      "completion_history": [],
+      "rescheduled_history": [],
+      "carried_over": true
+    },
+    {
+      "id": 4,
+      "scope": "weekly",
+      "target": "2026-W47",
+      "title": "Finalize AWS infrastructure migration",
+      "description": "",
+      "status": "carried_over",
+      "created_at": "2026-11-22T19:50:15.714927",
+      "completed_at": null,
+      "completion_history": [],
+      "rescheduled_history": [],
+      "carried_over": true
+    },
+    {
+      "id": 5,
+      "scope": "monthly",
+      "target": "2026-11",
+      "title": "Complete CCNA lab review",
+      "description": "",
+      "status": "pending",
+      "created_at": "2026-11-22T19:50:15.751410",
+      "completed_at": null,
+      "completion_history": [],
+      "rescheduled_history": [],
+      "carried_over": false
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+.env
+*.env
+planner/.env
+__pycache__/
+*.pyc
