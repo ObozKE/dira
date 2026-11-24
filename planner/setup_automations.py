@@ -113,12 +113,30 @@ def setup_cron_jobs(chat_id: str, tz: str = "Africa/Nairobi", dry_run: bool = Fa
 
     jobs = [
         {
-            "name": "planner-daily-briefing",
-            "cron": "0 7 * * *",
+            "name": "planner-morning-briefing",
+            "cron": "0 8 * * *",
             "message": (
-                "Execute the daily planner briefing: run `python3 planner/manage_goals.py briefing-data --scope daily` "
-                "and `python3 planner/fetch_emails.py --hours 24`. Synthesize today's must-achieve goals, carried over items, "
-                "and actionable emails into a concise, scannable Telegram morning briefing."
+                "Execute the morning planner briefing: run `python3 planner/manage_goals.py briefing-data --scope daily` "
+                "and `python3 planner/fetch_emails.py --hours 14`. Synthesize today's must-achieve goals, recurring routines, "
+                "and overnight inbox action items into a clean morning Telegram briefing."
+            ),
+        },
+        {
+            "name": "planner-midday-briefing",
+            "cron": "0 13 * * *",
+            "message": (
+                "Execute the midday planner check-in: run `python3 planner/manage_goals.py briefing-data --scope daily` "
+                "and `python3 planner/fetch_emails.py --hours 6`. Check remaining open goals for today and highlight urgent "
+                "morning email items requiring quick response."
+            ),
+        },
+        {
+            "name": "planner-evening-briefing",
+            "cron": "0 20 * * *",
+            "message": (
+                "Execute the evening wrap-up briefing: run `python3 planner/manage_goals.py briefing-data --scope daily` "
+                "and `python3 planner/fetch_emails.py --hours 8`. Summarize tasks completed today, list items carried over "
+                "for tomorrow, and recap late afternoon inbox actions."
             ),
         },
         {
@@ -141,16 +159,14 @@ def setup_cron_jobs(chat_id: str, tz: str = "Africa/Nairobi", dry_run: bool = Fa
         },
     ]
 
-    print(f"\n>>> Registering 3 Scheduled Jobs in OpenClaw Cron (Timezone: {tz})...")
+    print(f"\n>>> Registering 5 Scheduled Jobs in OpenClaw Cron (Timezone: {tz})...")
+    # Clean up any existing planner-* jobs
+    for old_name, old_id in existing_jobs.items():
+        print(f"  -> Cleaning up existing job '{old_name}' (ID: {old_id})")
+        run_cmd([cli, "cron", "rm", old_id], dry_run=dry_run)
+
     all_ok = True
     for job in jobs:
-        # If job already exists, remove it first
-        job_name = job["name"]
-        if job_name in existing_jobs:
-            old_id = existing_jobs[job_name]
-            print(f"  -> Replacing existing job '{job_name}' (ID: {old_id})")
-            run_cmd([cli, "cron", "rm", old_id], dry_run=dry_run)
-
         cmd = [
             cli, "cron", "add",
             "--name", job["name"],
