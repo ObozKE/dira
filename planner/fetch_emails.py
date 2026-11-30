@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-fetch_emails.py - Read-Only Email Action Scanner for OpenClaw Telegram Planner.
+fetch_emails.py - Read-Only Multi-Account Email Action Scanner for OpenClaw Telegram Planner.
 
 Features:
+  - Supports multiple email accounts simultaneously (Personal, Work, Client, etc.)
   - Strict read-only IMAP connection: mailbox.select("INBOX", readonly=True)
-  - Credentials loaded exclusively from environment or .env file.
+  - Credentials loaded exclusively from environment or .env file (never committed).
   - Automatically filters promotional, marketing, and bulk newsletter emails.
-  - Returns compact JSON with actionable items (sender, subject, date, snippet).
+  - Returns compact JSON with actionable items tagged with their originating account.
 """
 
 import argparse
@@ -54,6 +55,103 @@ def load_env_file(env_path: Path = None):
                 pass
 
 
+def get_configured_accounts() -> list:
+    """
+    Discover all configured IMAP accounts from environment variables.
+    
+    Supported configurations:
+      1. Primary account:
+         IMAP_USER, IMAP_APP_PASSWORD, IMAP_HOST (default imap.gmail.com), IMAP_PORT (default 993), IMAP_ACCOUNT_NAME
+      2. Numbered accounts:
+         IMAP_USER_2, IMAP_APP_PASSWORD_2, IMAP_HOST_2, IMAP_PORT_2, IMAP_ACCOUNT_NAME_2
+         IMAP_USER_3, ...
+      3. Named suffix accounts:
+         IMAP_USER_WORK, IMAP_APP_PASSWORD_WORK, IMAP_HOST_WORK, IMAP_PORT_WORK, IMAP_ACCOUNT_NAME_WORK
+         IMAP_USER_PERSONAL, etc.
+      4. Single JSON array:
+         IMAP_ACCOUNTS_JSON='[{"name": "Work", "user": "...", "password": "...", "host": "...", "port": 993}]'
+    """
+    accounts = []
+    seen_users = set()
+
+    # 1. Check for single JSON array in IMAP_ACCOUNTS_JSON
+    json_raw = os.environ.get("IMAP_ACCOUNTS_JSON")
+    if json_raw:
+        try:
+            parsed = json.loads(json_raw)
+            if isinstance(parsed, list):
+                for acc in parsed:
+                    u = acc.get("user")
+                    p = acc.get("password") or acc.get("app_password")
+                    if u and p and u not in seen_users:
+                        seen_users.add(u)
+                        accounts.append({
+                            "name": acc.get("name") or u.split("@")[0].capitalize(),
+                            "host": acc.get("host") or "imap.gmail.com",
+                            "port": int(acc.get("port") or 993),
+                            "user": u,
+                            "password": p,
+                        })
+        except Exception:
+            pass
+
+    # 2. Check primary default account (IMAP_USER)
+    primary_user = os.environ.get("IMAP_USER")
+    primary_pass = os.environ.get("IMAP_APP_PASSWORD") or os.environ.get("IMAP_PASSWORD")
+    if primary_user and primary_pass and primary_user not in seen_users:
+        seen_users.add(primary_user)
+        accounts.append({
+            "name": os.environ.get("IMAP_ACCOUNT_NAME") or "Primary",
+            "host": os.environ.get("IMAP_HOST", "imap.gmail.com"),
+            "port": int(os.environ.get("IMAP_PORT", "993")),
+            "user": primary_user,
+            "password": primary_pass,
+        })
+
+    # 3. Check numbered or named suffix accounts (IMAP_USER_<SUFFIX>)
+    seen_suffixes = set()
+    for key in sorted(os.environ.keys()):
+        m = re.match(r"^IMAP_USER_(.+)$", key, re.IGNORECASE)
+        if m:
+            suffix = m.group(1).upper()
+            if suffix in seen_suffixes:
+                continue
+            seen_suffixes.add(suffix)
+
+            user_val = os.environ.get(key)
+            pass_val = (
+                os.environ.get(f"IMAP_APP_PASSWORD_{suffix}")
+                or os.environ.get(f"IMAP_PASSWORD_{suffix}")
+                or os.environ.get(f"IMAP_APP_PASSWORD_{m.group(1)}")
+            )
+            if user_val and pass_val and user_val not in seen_users:
+                seen_users.add(user_val)
+                name_val = (
+                    os.environ.get(f"IMAP_ACCOUNT_NAME_{suffix}")
+                    or os.environ.get(f"IMAP_ACCOUNT_NAME_{m.group(1)}")
+                    or (f"Account {suffix}" if suffix.isdigit() else suffix.capitalize())
+                )
+                host_val = (
+                    os.environ.get(f"IMAP_HOST_{suffix}")
+                    or os.environ.get(f"IMAP_HOST_{m.group(1)}")
+                    or os.environ.get("IMAP_HOST", "imap.gmail.com")
+                )
+                port_val = int(
+                    os.environ.get(f"IMAP_PORT_{suffix}")
+                    or os.environ.get(f"IMAP_PORT_{m.group(1)}")
+                    or os.environ.get("IMAP_PORT", "993")
+                )
+                accounts.append({
+                    "name": name_val,
+                    "host": host_val,
+                    "port": port_val,
+                    "user": user_val,
+                    "password": pass_val,
+                })
+
+    return accounts
+
+
 def decode_mime_header(header_value: str) -> str:
     """Decode MIME encoded words in email headers safely."""
     if not header_value:
@@ -99,6 +197,7 @@ def is_promotional_or_bulk(msg: email.message.Message, sender: str, subject: str
     bulk_sender_patterns = [
         r"no-?reply@",
         r"do-?not-?reply@",
+        r"donotreply@",
         r"newsletter@",
         r"marketing@",
         r"promotions?@",
@@ -141,11 +240,8 @@ def clean_html_snippet(raw_content: str, max_length: int = 200) -> str:
     """Strip HTML tags and condense whitespace into a clean snippet."""
     if not raw_content:
         return ""
-    # Strip HTML tags
     text = re.sub(r"<[^>]+>", " ", raw_content)
-    # Unescape HTML entities
     text = html.unescape(text)
-    # Collapse multiple whitespaces/newlines
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) > max_length:
         return text[:max_length] + "…"
@@ -208,7 +304,6 @@ def parse_rfc822_message(raw_bytes: bytes, msg_id: str = "") -> dict:
 
     snippet = extract_body_snippet(msg, max_length=200)
 
-    # Clean formatted date
     parsed_date = date_str
     try:
         parsed_dt = email.utils.parsedate_to_datetime(date_str)
@@ -241,7 +336,7 @@ def fetch_emails_from_server(
     except Exception as e:
         return {
             "status": "error",
-            "message": f"IMAP connection or authentication failed: {str(e)}",
+            "message": f"IMAP connection or authentication failed for {user}: {str(e)}",
             "emails": [],
         }
 
@@ -251,11 +346,10 @@ def fetch_emails_from_server(
         if res != "OK":
             return {
                 "status": "error",
-                "message": "Failed to select INBOX in read-only mode.",
+                "message": f"Failed to select INBOX in read-only mode for {user}.",
                 "emails": [],
             }
 
-        # Calculate SINCE date for IMAP search
         cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
         since_str = cutoff.strftime("%d-%b-%Y")
 
@@ -267,12 +361,12 @@ def fetch_emails_from_server(
                 "hours": hours,
                 "total_scanned": 0,
                 "actionable_count": 0,
+                "filtered_bulk_count": 0,
                 "emails": [],
             }
 
         msg_ids = data[0].split()
         total_scanned = len(msg_ids)
-        # Scan from newest to oldest up to limit * 3 (to allow for bulk filtering)
         recent_ids = msg_ids[-max(limit * 3, 50):]
         recent_ids.reverse()
 
@@ -283,7 +377,6 @@ def fetch_emails_from_server(
             if len(actionable_emails) >= limit:
                 break
             msg_id_str = mid.decode() if isinstance(mid, bytes) else str(mid)
-            # Fetch message body strictly without altering flags
             res, fetch_data = client.fetch(mid, "(BODY.PEEK[])")
             if res != "OK" or not fetch_data:
                 continue
@@ -317,34 +410,124 @@ def fetch_emails_from_server(
             pass
 
 
+def fetch_emails_from_all_accounts(
+    accounts: list,
+    hours: int = 24,
+    limit: int = 25,
+) -> dict:
+    """
+    Scan all configured accounts concurrently/sequentially and aggregate results.
+    Each email item is tagged with its account name for clean user presentation.
+    """
+    if not accounts:
+        return {
+            "status": "needs_configuration",
+            "message": "No IMAP accounts configured. Set IMAP_USER and IMAP_APP_PASSWORD in .env.",
+            "accounts_scanned": 0,
+            "emails": [],
+        }
+
+    all_emails = []
+    total_scanned = 0
+    filtered_bulk_count = 0
+    account_errors = []
+
+    for acc in accounts:
+        acc_name = acc["name"]
+        res = fetch_emails_from_server(
+            host=acc["host"],
+            port=acc["port"],
+            user=acc["user"],
+            password=acc["password"],
+            hours=hours,
+            limit=limit,
+        )
+
+        if res.get("status") == "error":
+            account_errors.append({
+                "account": acc_name,
+                "user": acc["user"],
+                "error": res.get("message"),
+            })
+            continue
+
+        total_scanned += res.get("total_scanned", 0)
+        filtered_bulk_count += res.get("filtered_bulk_count", 0)
+
+        for em in res.get("emails", []):
+            em_copy = dict(em)
+            em_copy["account"] = acc_name
+            all_emails.append(em_copy)
+
+    # Sort aggregated emails by date descending
+    def sort_key(x):
+        return x.get("date") or ""
+
+    all_emails.sort(key=sort_key, reverse=True)
+
+    status = "ok"
+    if account_errors and not all_emails:
+        status = "partial_error" if len(account_errors) < len(accounts) else "error"
+
+    return {
+        "status": status,
+        "hours": hours,
+        "accounts_scanned": len(accounts),
+        "total_scanned": total_scanned,
+        "actionable_count": len(all_emails),
+        "filtered_bulk_count": filtered_bulk_count,
+        "account_errors": account_errors,
+        "emails": all_emails[:limit],
+    }
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Read-Only Email Action Scanner")
+    parser = argparse.ArgumentParser(description="Read-Only Multi-Account Email Action Scanner")
     parser.add_argument("--hours", type=int, default=24, help="Scan emails received in the last N hours (default: 24)")
     parser.add_argument("--limit", type=int, default=25, help="Maximum actionable emails to return (default: 25)")
     parser.add_argument("--env-file", help="Path to .env file")
+    parser.add_argument("--account", help="Scan only a specific account by name or email")
+    parser.add_argument("--list-accounts", action="store_true", help="List configured accounts safely without passwords")
     args = parser.parse_args()
 
     load_env_file(Path(args.env_file) if args.env_file else None)
 
-    imap_host = os.environ.get("IMAP_HOST", "imap.gmail.com")
-    imap_port = int(os.environ.get("IMAP_PORT", "993"))
-    imap_user = os.environ.get("IMAP_USER")
-    imap_pass = os.environ.get("IMAP_APP_PASSWORD")
+    accounts = get_configured_accounts()
 
-    if not imap_user or not imap_pass:
+    if args.list_accounts:
+        safe_list = [
+            {"name": a["name"], "user": a["user"], "host": a["host"], "port": a["port"]}
+            for a in accounts
+        ]
+        print(json.dumps({"count": len(safe_list), "accounts": safe_list}, indent=2))
+        sys.exit(0)
+
+    if not accounts:
         output = {
             "status": "needs_configuration",
-            "message": "IMAP credentials not configured. Set IMAP_USER and IMAP_APP_PASSWORD in .env or environment.",
+            "message": "No IMAP accounts configured. Add IMAP_USER and IMAP_APP_PASSWORD (and optionally IMAP_USER_2, IMAP_USER_WORK, etc.) in .env.",
+            "accounts_scanned": 0,
             "emails": [],
         }
         print(json.dumps(output, ensure_ascii=False))
         sys.exit(0)
 
-    result = fetch_emails_from_server(
-        host=imap_host,
-        port=imap_port,
-        user=imap_user,
-        password=imap_pass,
+    if args.account:
+        filter_acc = args.account.lower()
+        accounts = [
+            a for a in accounts
+            if a["name"].lower() == filter_acc or a["user"].lower() == filter_acc
+        ]
+        if not accounts:
+            print(json.dumps({
+                "status": "error",
+                "message": f"Account '{args.account}' not found among configured accounts.",
+                "emails": [],
+            }, ensure_ascii=False))
+            sys.exit(1)
+
+    result = fetch_emails_from_all_accounts(
+        accounts=accounts,
         hours=args.hours,
         limit=args.limit,
     )

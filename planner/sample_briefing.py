@@ -20,15 +20,17 @@ def generate_sample_daily_briefing(ref_date_str: str = "2026-11-25"):
     # 1. Fetch briefing data from GoalManager
     goal_data = manager.get_briefing_data(scope="daily", ref_date=ref_dt)
 
-    # 2. Simulated high-signal email data (filtered through fetch_emails heuristics)
+    # 2. Simulated high-signal email data (filtered through fetch_emails heuristics across multiple accounts)
     sample_emails = [
         {
+            "account": "Work",
             "sender": "David Miller <david.miller@apexcapital.co>",
             "subject": "Invoice #INV-2026-88 payment release confirmation needed",
             "date": "2026-11-25 08:15",
             "snippet": "Hi, our finance team has the disbursement ready for the invoice. Could you confirm the updated VAT breakdown so we can release the wire today?",
         },
         {
+            "account": "Personal",
             "sender": "Elena Vance <elena@vanceconsulting.io>",
             "subject": "Client Pitch Deck Review - Slides 12-15 feedback",
             "date": "2026-11-24 18:40",
@@ -59,7 +61,8 @@ def generate_sample_daily_briefing(ref_date_str: str = "2026-11-25"):
     lines.append("📬 *From Your Inbox (Action Items)*")
     if sample_emails:
         for em in sample_emails:
-            lines.append(f"  • *{em['sender'].split('<')[0].strip()}*: _{em['subject']}_")
+            acc_badge = f"[{em['account']}] " if em.get("account") else ""
+            lines.append(f"  • {acc_badge}*{em['sender'].split('<')[0].strip()}*: _{em['subject']}_")
             lines.append(f"    ↳ {em['snippet']}")
     else:
         lines.append("  • _Inbox clear of urgent action items 👍_")

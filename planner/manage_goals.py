@@ -15,7 +15,7 @@ import argparse
 import datetime
 import json
 import os
-import sys
+import sys  #not used but may be used in the future
 from pathlib import Path
 
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]

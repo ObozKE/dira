@@ -5,6 +5,7 @@ test_fetch_emails.py - Unit tests for fetch_emails.py using mocks (no live crede
 
 import email
 import email.message
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -15,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from fetch_emails import (
     clean_html_snippet,
     extract_body_snippet,
+    fetch_emails_from_all_accounts,
     fetch_emails_from_server,
+    get_configured_accounts,
     is_promotional_or_bulk,
     parse_rfc822_message,
 )
@@ -53,6 +56,7 @@ class TestFetchEmails(unittest.TestCase):
         msg = email.message.EmailMessage()
         msg["Subject"] = "Your monthly statement"
         self.assertTrue(is_promotional_or_bulk(msg, "no-reply@bank.com", msg["Subject"]))
+        self.assertTrue(is_promotional_or_bulk(msg, "do-not-reply@service.com", msg["Subject"]))
         self.assertTrue(is_promotional_or_bulk(msg, "marketing@retailer.com", msg["Subject"]))
         self.assertTrue(is_promotional_or_bulk(msg, "newsletter@techblog.com", msg["Subject"]))
 
@@ -99,9 +103,7 @@ class TestFetchEmails(unittest.TestCase):
         mock_client = MagicMock()
         mock_imap_cls.return_value = mock_client
 
-        # Mock select returning OK
         mock_client.select.return_value = ("OK", [b"1"])
-        # Mock search returning message ID "1"
         mock_client.search.return_value = ("OK", [b"1"])
 
         raw_email = (
@@ -135,6 +137,127 @@ class TestFetchEmails(unittest.TestCase):
         self.assertEqual(len(result["emails"]), 1)
         self.assertEqual(result["emails"][0]["sender"], "Bob Manager <bob@company.com>")
         self.assertIn("Project milestone check-in", result["emails"][0]["subject"])
+
+    def test_get_configured_accounts_discovery(self):
+        # Test environment parsing with multiple accounts
+        test_env = {
+            "IMAP_USER": "personal@gmail.com",
+            "IMAP_APP_PASSWORD": "pass-personal",
+            "IMAP_ACCOUNT_NAME": "Personal",
+            "IMAP_USER_2": "work@company.com",
+            "IMAP_APP_PASSWORD_2": "pass-work",
+            "IMAP_ACCOUNT_NAME_2": "Work Corp",
+            "IMAP_USER_CLIENT": "client@domain.com",
+            "IMAP_APP_PASSWORD_CLIENT": "pass-client",
+            "IMAP_ACCOUNT_NAME_CLIENT": "Client Services",
+        }
+        with patch.dict(os.environ, test_env, clear=True):
+            accounts = get_configured_accounts()
+            self.assertEqual(len(accounts), 3)
+            names = [a["name"] for a in accounts]
+            self.assertIn("Personal", names)
+            self.assertIn("Work Corp", names)
+            self.assertIn("Client Services", names)
+
+    def test_get_configured_accounts_json(self):
+        json_data = (
+            '[{"name": "School", "user": "student@uni.edu", "password": "pwd", "host": "imap.uni.edu", "port": 993},'
+            ' {"name": "Freelance", "user": "dev@freelance.org", "password": "pwd"}]'
+        )
+        with patch.dict(os.environ, {"IMAP_ACCOUNTS_JSON": json_data}, clear=True):
+            accounts = get_configured_accounts()
+            self.assertEqual(len(accounts), 2)
+            self.assertEqual(accounts[0]["name"], "School")
+            self.assertEqual(accounts[0]["host"], "imap.uni.edu")
+            self.assertEqual(accounts[1]["name"], "Freelance")
+            self.assertEqual(accounts[1]["host"], "imap.gmail.com")
+
+    @patch("fetch_emails.fetch_emails_from_server")
+    def test_fetch_emails_from_all_accounts_multi(self, mock_fetch):
+        # Mock responses from two accounts
+        mock_fetch.side_effect = [
+            {
+                "status": "ok",
+                "total_scanned": 10,
+                "filtered_bulk_count": 8,
+                "emails": [
+                    {
+                        "id": "1",
+                        "sender": "Alice <alice@work.com>",
+                        "subject": "Work Invoice",
+                        "date": "2026-11-30 10:00",
+                        "snippet": "Please process payment",
+                    }
+                ],
+            },
+            {
+                "status": "ok",
+                "total_scanned": 15,
+                "filtered_bulk_count": 13,
+                "emails": [
+                    {
+                        "id": "2",
+                        "sender": "Bob <bob@personal.com>",
+                        "subject": "Apartment Lease",
+                        "date": "2026-11-30 12:00",
+                        "snippet": "Countersigned copy attached",
+                    }
+                ],
+            },
+        ]
+
+        accounts = [
+            {"name": "Work", "user": "me@work.com", "password": "p1", "host": "imap.gmail.com", "port": 993},
+            {"name": "Personal", "user": "me@gmail.com", "password": "p2", "host": "imap.gmail.com", "port": 993},
+        ]
+
+        res = fetch_emails_from_all_accounts(accounts=accounts, hours=24, limit=10)
+
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["accounts_scanned"], 2)
+        self.assertEqual(res["total_scanned"], 25)
+        self.assertEqual(res["actionable_count"], 2)
+        # Check that account name is stamped onto each email
+        email_accounts = [em["account"] for em in res["emails"]]
+        self.assertIn("Work", email_accounts)
+        self.assertIn("Personal", email_accounts)
+
+    @patch("fetch_emails.fetch_emails_from_server")
+    def test_fetch_emails_fault_tolerance(self, mock_fetch):
+        # One account succeeds, one fails auth
+        mock_fetch.side_effect = [
+            {
+                "status": "error",
+                "message": "Authentication failed",
+                "emails": [],
+            },
+            {
+                "status": "ok",
+                "total_scanned": 5,
+                "filtered_bulk_count": 4,
+                "emails": [
+                    {
+                        "id": "1",
+                        "sender": "Boss <boss@corp.com>",
+                        "subject": "Urgent update",
+                        "date": "2026-11-30 09:00",
+                        "snippet": "Need quick update",
+                    }
+                ],
+            },
+        ]
+
+        accounts = [
+            {"name": "BrokenAccount", "user": "bad@fail.com", "password": "bad", "host": "imap.fail.com", "port": 993},
+            {"name": "GoodAccount", "user": "good@pass.com", "password": "ok", "host": "imap.pass.com", "port": 993},
+        ]
+
+        res = fetch_emails_from_all_accounts(accounts=accounts, hours=24)
+        # Good account still delivers emails even if the other failed!
+        self.assertEqual(len(res["emails"]), 1)
+        self.assertEqual(res["emails"][0]["account"], "GoodAccount")
+        self.assertEqual(len(res["account_errors"]), 1)
+        self.assertEqual(res["account_errors"][0]["account"], "BrokenAccount")
 
 
 if __name__ == "__main__":

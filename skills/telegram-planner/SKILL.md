@@ -11,7 +11,7 @@ This skill equips the OpenClaw agent to act as your autonomous personal executiv
 
 All scripts reside in `planner/` within the OpenClaw workspace:
 - `python3 planner/manage_goals.py`: Goal & task management CLI.
-- `python3 planner/fetch_emails.py`: Strict read-only IMAP action scanner.
+- `python3 planner/fetch_emails.py`: Strict read-only multi-account IMAP action scanner.
 - `python3 planner/setup_automations.py`: Channel and scheduler management.
 
 ---
@@ -67,8 +67,10 @@ When triggered by scheduled OpenClaw automations or user request (`/daily`, `/we
 
 ### Step 2: Filter & Synthesize
 - Review the emails returned by `fetch_emails.py`:
+  - `fetch_emails.py` automatically scans all configured accounts (e.g., Personal, Work, Clients) and tags each email with its originating `account`.
   - Identify actionable requests: pending client queries, invoices, deadlines, calendar confirmations, or approvals.
   - Discard any lingering newsletter or generic notifications.
+  - When presenting in Telegram, prefix items with their account badge (e.g. `[Work]`, `[Personal]`) so the user immediately knows which inbox requires attention.
   - If no actionable emails exist or credentials are not yet configured, note that clearly without breaking the briefing.
 
 ### Step 3: Format the Telegram Briefing
@@ -84,8 +86,9 @@ Deliver scannable messages structured as follows:
 • [ID] [Task Title] `(Target: Today)`
 
 📬 *From Your Inbox*
-• *[Sender Name]*: [Key Subject / Action Needed] (e.g., invoice review, response due)
-• *(or: "Inbox clear of urgent action items 👍")*
+• [Work] *[Sender Name]*: [Key Subject / Action Needed] (e.g., invoice review, response due)
+• [Personal] *[Sender Name]*: [Action Needed]
+• *(or: "All inboxes clear of urgent action items 👍")*
 
 ⚠️ *Carried Over / Overdue*
 • [ID] [Task Title] `(Overdue from [Date])`
